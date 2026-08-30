@@ -8,6 +8,8 @@ Frontend untuk aplikasi internal Human Resources Information System (HRIS). Apli
 - React Router DOM
 - Tailwind CSS
 - TanStack Query
+- Redux Toolkit dan React Redux
+- Redux Persist
 - React Hook Form dan Zod
 - Axios
 - Lucide React
@@ -18,12 +20,15 @@ Frontend untuk aplikasi internal Human Resources Information System (HRIS). Apli
 - Navigasi dan route protection berdasarkan permission backend
 - Dashboard sesuai akses pengguna
 - Employee, department, dan position management
+- Pemilihan application user yang belum terhubung saat membuat employee
 - Attendance pribadi, team, dan seluruh perusahaan
 - Leave balance, request, cancellation, manager approval, dan HR approval
+- Pengaturan entitlement dan adjustment saldo cuti oleh HR
 - Notification center
 - User, role, permission, dan audit administration
 - Server-side pagination, loading, empty, error, toast, dan dialog states
 - Responsive sidebar untuk desktop, tablet, dan mobile
+- Preferensi sidebar desktop tersimpan setelah halaman dimuat ulang
 
 ## Prasyarat
 
@@ -98,6 +103,15 @@ Login
 
 Frontend menggunakan `withCredentials: true`. Karena itu backend harus mengizinkan origin frontend melalui `CORS_ORIGINS` dan mengaktifkan credentials.
 
+## State Management
+
+- TanStack Query menangani server state, cache API, dan refetching.
+- Redux Toolkit menangani client-global state seperti preferensi tampilan.
+- Redux Persist menyimpan hanya slice `ui` ke `localStorage`.
+- Authentication tetap dikelola oleh `AuthProvider`; access token hanya berada di memory dan refresh token tetap menggunakan cookie `HttpOnly`.
+
+Data API, access token, refresh token, dan informasi sensitif pengguna tidak dimasukkan ke Redux Persist.
+
 ## Permission dan Route
 
 | Route | Kegunaan | Permission utama |
@@ -116,7 +130,7 @@ Penyembunyian menu dan route protection frontend hanya untuk UX. Backend tetap m
 
 ```text
 src/
-├── app/                  # Provider, router, dan route protection
+├── app/                  # Provider, router, Redux store, slice, dan route protection
 ├── components/
 │   ├── layout/           # Sidebar, topbar, dan application shell
 │   └── ui/               # Button, modal, status, feedback, pagination
