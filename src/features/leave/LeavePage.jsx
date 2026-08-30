@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarPlus, Check, X } from "lucide-react";
+import { CalendarPlus, Check, SlidersHorizontal, X } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -32,14 +32,35 @@ const requestSchema = z
     { message: "End date cannot be earlier", path: ["endDate"] },
   );
 
+const balanceSchema = z.object({
+  employeeId: z.string().min(1, "Select an employee"),
+  leaveTypeId: z.string().min(1, "Select a leave type"),
+  year: z
+    .string()
+    .regex(/^\d{4}$/, "Enter a valid year")
+    .refine((value) => Number(value) >= 2000 && Number(value) <= 2200, {
+      message: "Year must be between 2000 and 2200",
+    }),
+  amount: z
+    .string()
+    .min(1, "Enter an amount")
+    .refine((value) => Number.isFinite(Number(value)), {
+      message: "Enter a valid amount",
+    }),
+  reason: z.string(),
+});
+
 export function LeavePage() {
   const { user, hasPermission } = useAuth();
   const canSelf = Boolean(user.employee) && hasPermission("leave.self.read");
   const canApprove =
     hasPermission("leave.manager.approve") || hasPermission("leave.hr.approve");
+  const canManageBalances = hasPermission("leave.balance.manage");
   const [tab, setTab] = useState(canSelf ? "mine" : "approvals");
   const [page, setPage] = useState(1);
   const [requestOpen, setRequestOpen] = useState(false);
+  const [balanceOpen, setBalanceOpen] = useState(false);
+  const [balanceMode, setBalanceMode] = useState("entitlement");
   const [rejecting, setRejecting] = useState(null);
   const [rejectReason, setRejectReason] = useState("");
   const toast = useToast();
@@ -47,6 +68,14 @@ export function LeavePage() {
   const types = useQuery({
     queryKey: ["leave-types"],
     queryFn: () => api.get("/leave-types").then((r) => r.data.data),
+  });
+  const employees = useQuery({
+    queryKey: ["employees", "balance-options"],
+    queryFn: () =>
+      api
+        .get("/employees", { params: { page: 1, limit: 100, status: "ACTIVE" } })
+        .then((r) => r.data.data),
+    enabled: canManageBalances && balanceOpen,
   });
   const balances = useQuery({
     queryKey: ["leave-balances", "me"],
@@ -72,6 +101,16 @@ export function LeavePage() {
   const form = useForm({
     resolver: zodResolver(requestSchema),
     defaultValues: { leaveTypeId: "", startDate: "", endDate: "", reason: "" },
+  });
+  const balanceForm = useForm({
+    resolver: zodResolver(balanceSchema),
+    defaultValues: {
+      employeeId: "",
+      leaveTypeId: "",
+      year: String(new Date().getFullYear()),
+      amount: "",
+      reason: "",
+    },
   });
   const submit = useMutation({
     mutationFn: (values) =>
@@ -116,6 +155,67 @@ export function LeavePage() {
     onError: (error) =>
       toast.error(apiMessage(error, "Unable to cancel request")),
   });
+  const manageBalance = useMutation({
+    mutationFn: (values) => {
+      const payload = {
+        employeeId: Number(values.employeeId),
+        leaveTypeId: Number(values.leaveTypeId),
+        year: Number(values.year),
+      };
+      if (balanceMode === "entitlement") {
+        return api.put("/leave-balances/entitlement", {
+          ...payload,
+          entitled: Number(values.amount),
+        });
+      }
+      return api.post("/leave-balances/adjust", {
+        ...payload,
+        amount: Number(values.amount),
+        reason: values.reason.trim(),
+      });
+    },
+    onSuccess: () => {
+      toast.success(
+        balanceMode === "entitlement"
+          ? "Leave entitlement saved."
+          : "Leave balance adjusted.",
+      );
+      client.invalidateQueries({ queryKey: ["leave-balances"] });
+      setBalanceOpen(false);
+      balanceForm.reset({
+        employeeId: "",
+        leaveTypeId: "",
+        year: String(new Date().getFullYear()),
+        amount: "",
+        reason: "",
+      });
+    },
+    onError: (error) =>
+      toast.error(apiMessage(error, "Unable to update leave balance")),
+  });
+  const submitBalance = (values) => {
+    const amount = Number(values.amount);
+    balanceForm.clearErrors(["amount", "reason"]);
+    if (balanceMode === "entitlement" && amount < 0) {
+      balanceForm.setError("amount", {
+        message: "Entitlement cannot be negative",
+      });
+      return;
+    }
+    if (balanceMode === "adjustment" && amount === 0) {
+      balanceForm.setError("amount", {
+        message: "Adjustment cannot be zero",
+      });
+      return;
+    }
+    if (balanceMode === "adjustment" && values.reason.trim().length < 3) {
+      balanceForm.setError("reason", {
+        message: "Explain the adjustment reason",
+      });
+      return;
+    }
+    manageBalance.mutate(values);
+  };
   const dataQuery = tab === "mine" ? mine : approvals;
   const data = dataQuery.data?.data ?? [];
   return (
@@ -124,12 +224,25 @@ export function LeavePage() {
         title="Leave"
         description="Review balances, submit leave, and process approval tasks."
         action={
-          canSelf &&
-          hasPermission("leave.create") && (
-            <Button onClick={() => setRequestOpen(true)}>
-              <CalendarPlus className="size-4" />
-              Request leave
-            </Button>
+          (canManageBalances ||
+            (canSelf && hasPermission("leave.create"))) && (
+            <div className="flex flex-wrap gap-2">
+              {canManageBalances && (
+                <Button
+                  variant="secondary"
+                  onClick={() => setBalanceOpen(true)}
+                >
+                  <SlidersHorizontal className="size-4" />
+                  Manage balances
+                </Button>
+              )}
+              {canSelf && hasPermission("leave.create") && (
+                <Button onClick={() => setRequestOpen(true)}>
+                  <CalendarPlus className="size-4" />
+                  Request leave
+                </Button>
+              )}
+            </div>
           )
         }
       />
@@ -289,6 +402,128 @@ export function LeavePage() {
         )}
         <Pagination meta={dataQuery.data?.meta} onPage={setPage} />
       </div>
+      <Modal
+        open={balanceOpen}
+        onClose={() => setBalanceOpen(false)}
+        title="Manage leave balance"
+        description="Set annual entitlement or record a traceable balance adjustment."
+      >
+        <div className="mb-4 flex gap-1 rounded-lg bg-neutral-50 p-1">
+          <Tab
+            active={balanceMode === "entitlement"}
+            onClick={() => {
+              setBalanceMode("entitlement");
+              balanceForm.clearErrors();
+            }}
+          >
+            Set entitlement
+          </Tab>
+          <Tab
+            active={balanceMode === "adjustment"}
+            onClick={() => {
+              setBalanceMode("adjustment");
+              balanceForm.clearErrors();
+            }}
+          >
+            Adjust balance
+          </Tab>
+        </div>
+        <form
+          className="space-y-4"
+          onSubmit={balanceForm.handleSubmit(submitBalance)}
+        >
+          <label>
+            <span className="field-label">Employee *</span>
+            <select
+              className="field-input"
+              {...balanceForm.register("employeeId")}
+            >
+              <option value="">Select employee</option>
+              {employees.data?.map((employee) => (
+                <option key={employee.id} value={employee.id}>
+                  {employee.fullName} ({employee.employeeNumber})
+                </option>
+              ))}
+            </select>
+            <FormError value={balanceForm.formState.errors.employeeId} />
+            {employees.isError && (
+              <span className="mt-1 block text-xs text-red-600">
+                Employees could not be loaded.
+              </span>
+            )}
+          </label>
+          <label>
+            <span className="field-label">Leave type *</span>
+            <select
+              className="field-input"
+              {...balanceForm.register("leaveTypeId")}
+            >
+              <option value="">Select type</option>
+              {types.data?.map((type) => (
+                <option key={type.id} value={type.id}>
+                  {type.name}
+                </option>
+              ))}
+            </select>
+            <FormError value={balanceForm.formState.errors.leaveTypeId} />
+          </label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label>
+              <span className="field-label">Year *</span>
+              <input
+                type="number"
+                min="2000"
+                max="2200"
+                className="field-input"
+                {...balanceForm.register("year")}
+              />
+              <FormError value={balanceForm.formState.errors.year} />
+            </label>
+            <label>
+              <span className="field-label">
+                {balanceMode === "entitlement"
+                  ? "Entitlement *"
+                  : "Adjustment amount *"}
+              </span>
+              <input
+                type="number"
+                step="0.5"
+                className="field-input"
+                placeholder={
+                  balanceMode === "adjustment" ? "e.g. 1 or -1" : "e.g. 12"
+                }
+                {...balanceForm.register("amount")}
+              />
+              <FormError value={balanceForm.formState.errors.amount} />
+            </label>
+          </div>
+          {balanceMode === "adjustment" && (
+            <label>
+              <span className="field-label">Reason *</span>
+              <textarea
+                rows="3"
+                className="field-input"
+                {...balanceForm.register("reason")}
+              />
+              <FormError value={balanceForm.formState.errors.reason} />
+            </label>
+          )}
+          <div className="flex justify-end gap-2 border-t pt-4">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setBalanceOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" loading={manageBalance.isPending}>
+              {balanceMode === "entitlement"
+                ? "Save entitlement"
+                : "Apply adjustment"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
       <Modal
         open={requestOpen}
         onClose={() => setRequestOpen(false)}
