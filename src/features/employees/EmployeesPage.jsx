@@ -68,6 +68,12 @@ export function EmployeesPage() {
     queryKey: ["positions"],
     queryFn: () => api.get("/positions").then((r) => r.data.data),
   });
+  const availableUsers = useQuery({
+    queryKey: ["employees", "available-users"],
+    queryFn: () =>
+      api.get("/employees/available-users").then((r) => r.data.data),
+    enabled: open && hasPermission("employee.create"),
+  });
   const form = useForm({
     resolver: zodResolver(schema),
     defaultValues: defaults,
@@ -84,6 +90,9 @@ export function EmployeesPage() {
     onSuccess: () => {
       toast.success("Employee created successfully.");
       queryClient.invalidateQueries({ queryKey: ["employees"] });
+      queryClient.invalidateQueries({
+        queryKey: ["employees", "available-users"],
+      });
       setOpen(false);
       form.reset(defaults);
     },
@@ -194,17 +203,23 @@ export function EmployeesPage() {
             }
           />
           <Field
-            label="User ID (optional)"
+            label="Application user (optional)"
             input={
-              <input
-                type="number"
-                min="1"
-                className="field-input"
-                placeholder="Link application user"
-                {...form.register("userId")}
-              />
+              <select className="field-input" {...form.register("userId")}>
+                <option value="">Not linked</option>
+                {availableUsers.data?.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.email}
+                  </option>
+                ))}
+              </select>
             }
           />
+          {availableUsers.isError && (
+            <p className="text-xs text-red-600 sm:col-span-2">
+              Application users could not be loaded. Try reopening this form.
+            </p>
+          )}
           <Field
             label="Full name"
             error={form.formState.errors.fullName}
